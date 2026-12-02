@@ -4,7 +4,7 @@ name: Deploy HealthWeb to GitHub Pages
 # いつ動かすか
 on:
   push:
-    branches: [ main ]   # main ブランチにプッシュしたとき
+        branches: [ master ]   # master ブランチにプッシュしたとき
   workflow_dispatch:     # GitHub の画面から手動で動かしたいとき
 
 # 必要な権限
