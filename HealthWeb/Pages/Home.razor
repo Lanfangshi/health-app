@@ -1,0 +1,363 @@
+﻿@page "/"
+@using System.Globalization
+@using System.Linq
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.WebAssembly.Authentication
+@using 试睡.Core
+@attribute [Authorize]
+@inject OneDriveSleepRepository Repo
+
+<PageTitle>睡眠時間</PageTitle>
+
+@if (errorMessage != null)
+{
+    <p style="color:red">エラー：@errorMessage</p>
+}
+else if (!Repo.IsLoaded)
+{
+    <p>OneDrive から読み込み中…</p>
+}
+else
+{
+    @* ===== 日付の切り替え ===== *@
+    <div class="day-bar">
+        <button @onclick="() => ChangeDayAsync(-1)" disabled="@busy">◀</button>
+        <strong>@day.ToString("yyyy年M月d日")</strong>
+        <button @onclick="() => ChangeDayAsync(1)" disabled="@busy">▶</button>
+    </div>
+
+    @* ===== 入力行（睡眠①～④） ===== *@
+    @for (int i = 0; i < rows.Count; i++)
+    {
+        int index = i;
+        SleepRowModel row = rows[index];
+
+        <div class="sleep-row">
+            <span class="sleep-name">@("睡眠" + CircleNumbers[index])</span>
+            <span>就寝</span>
+            @* ★変更：@bind をやめて、value で表示し、@oninput で受け取る *@
+            <input type="time" value="@row.StartText" @oninput="e => SetStart(row, e)" />
+            <span>～ 起床</span>
+            <input type="time" value="@row.EndText" @oninput="e => SetEnd(row, e)" />
+            <span class="sleep-hours">@(ToRecord(row).Hours.ToString("0.00") + "時間")</span>
+            <button @onclick="() => RemoveRow(index)">削除</button>
+        </div>
+    }
+
+    @* ===== ボタン ===== *@
+    <div class="buttons">
+        <button @onclick="AddRow" disabled="@(rows.Count >= MaxSleepCount)">＋ 睡眠を追加</button>
+        <button @onclick="SaveAsync" disabled="@busy">保存</button>
+        <button @onclick="ReloadAsync" disabled="@busy">再読み込み</button>
+    </div>
+
+    @* ===== タイムライン ===== *@
+    <SleepTimeline Day="day" Records="GetRecords()" PreviousRecords="previousRecords" />
+
+    @* ===== 合計（重なりは1回だけ数える） ===== *@
+    <p class="@GetTotalClass()">
+        @GetTotalText()
+    </p>
+
+    @* ===== お知らせ ===== *@
+    @if (hasChanges)
+    {
+        <p class="unsaved">保存していない変更があります。</p>
+    }
+    <p>@message</p>
+}
+
+@code {
+    // 睡眠の最大数
+    private const int MaxSleepCount = 4;
+
+    // 行の番号に使う文字
+    private static readonly string[] CircleNumbers = { "①", "②", "③", "④" };
+
+    // 表示している日
+    private DateTime day = DateTime.Today;
+
+    // 入力行（就寝・起床の時刻だけ）
+    private List<SleepRowModel> rows = new List<SleepRowModel>();
+
+    // 前の日に寝始めた睡眠（この日の朝まで続いている分を表示するため）
+    private List<SleepRecord> previousRecords = new List<SleepRecord>();
+
+    // 保存していない変更があるか
+    private bool hasChanges = false;
+
+    // OneDrive とやり取りしている最中か（その間はボタンを押せなくする）
+    private bool busy = false;
+
+    // エラーの説明（なければ null）と、お知らせ
+    private string? errorMessage;
+    private string message = "";
+
+    // -----------------------------------------------------
+    // ページが開かれたとき
+    // -----------------------------------------------------
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await Repo.LoadAsync();
+            ShowDay();
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    // -----------------------------------------------------
+    // 表示している日のデータで、入力行を作り直す
+    // -----------------------------------------------------
+    private void ShowDay()
+    {
+        rows = Repo.GetStartedOn(day)
+            .Select(r => new SleepRowModel
+            {
+                Start = TimeOnly.FromDateTime(r.Start),
+                End = TimeOnly.FromDateTime(r.End)
+            })
+            .ToList();
+
+        previousRecords = Repo.GetStartedOn(day.AddDays(-1));
+        hasChanges = false;
+    }
+
+    // ★追加：就寝の入力欄が変わったとき
+    private void SetStart(SleepRowModel row, ChangeEventArgs e)
+    {
+        row.Start = ParseTime(e.Value?.ToString(), row.Start);
+        MarkChanged();
+    }
+
+    // ★追加：起床の入力欄が変わったとき
+    private void SetEnd(SleepRowModel row, ChangeEventArgs e)
+    {
+        row.End = ParseTime(e.Value?.ToString(), row.End);
+        MarkChanged();
+    }
+
+    // ★追加：文字 → 時刻（"04:37" と "04:37:00" の両方を受け付ける）
+    //         読み取れなければ、前の時刻のまま
+    private static TimeOnly ParseTime(string? text, TimeOnly current)
+    {
+        string[] formats = { "HH:mm", "HH:mm:ss" };
+
+        if (TimeOnly.TryParseExact(text, formats, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out TimeOnly result))
+        {
+            return result;
+        }
+
+        return current;
+    }
+
+    // 入力行 1つ → 睡眠データ
+    private SleepRecord ToRecord(SleepRowModel row)
+    {
+        return SleepRecord.FromTimes(day, row.Start.ToTimeSpan(), row.End.ToTimeSpan());
+    }
+
+    // 入力行の List → 睡眠データの List
+    private List<SleepRecord> GetRecords()
+    {
+        return rows.Select(row => ToRecord(row)).ToList();
+    }
+
+    // この日（0時～24時）に寝ていた時間（重なりは1回だけ）
+    private double GetTotal()
+    {
+        List<SleepRecord> all = GetRecords().Concat(previousRecords).ToList();
+        return SleepRecord.TotalHoursOn(all, day);
+    }
+
+    // 重なっていた時間
+    private double GetOverlap()
+    {
+        List<SleepRecord> all = GetRecords().Concat(previousRecords).ToList();
+        double simpleSum = all.Sum(r => r.HoursOn(day));
+        return simpleSum - SleepRecord.TotalHoursOn(all, day);
+    }
+
+    // ★追加：合計の文字（重なりがあれば、そのお知らせも付ける）
+    private string GetTotalText()
+    {
+        double total = GetTotal();
+        double overlap = GetOverlap();
+
+        string text = "この日（0時～24時）の睡眠：" + total.ToString("0.00") + "時間"
+                    + "（" + FormatHoursMinutes(total) + "）";
+
+        if (overlap > 0.001)
+        {
+            text += "　※重なり " + FormatHoursMinutes(overlap) + " は1回だけ数えています";
+        }
+
+        return text;
+    }
+
+    // ★追加：合計の見た目（重なりがあれば赤）
+    private string GetTotalClass()
+    {
+        if (GetOverlap() > 0.001)
+        {
+            return "total overlap";
+        }
+
+        return "total";
+    }
+
+    // -----------------------------------------------------
+    // 行の追加・削除
+    // -----------------------------------------------------
+    private void AddRow()
+    {
+        if (rows.Count >= MaxSleepCount)
+        {
+            return;
+        }
+
+        if (rows.Count == 0)
+        {
+            rows.Add(new SleepRowModel { Start = new TimeOnly(23, 30), End = new TimeOnly(6, 30) });
+        }
+        else
+        {
+            rows.Add(new SleepRowModel { Start = new TimeOnly(13, 0), End = new TimeOnly(14, 0) });
+        }
+
+        MarkChanged();
+    }
+
+    private void RemoveRow(int index)
+    {
+        rows.RemoveAt(index);
+        MarkChanged();
+    }
+
+    // 何か変わったとき
+    private void MarkChanged()
+    {
+        hasChanges = true;
+        message = "";
+    }
+
+    // -----------------------------------------------------
+    // 保存
+    // -----------------------------------------------------
+    private async Task<bool> TrySaveAsync()
+    {
+        busy = true;
+
+        try
+        {
+            await Repo.SaveAsync(day, GetRecords());
+            hasChanges = false;
+            previousRecords = Repo.GetStartedOn(day.AddDays(-1));
+            return true;
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+            return false;
+        }
+        catch (Exception ex)
+        {
+            message = "保存できませんでした：" + ex.Message;
+            return false;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // 保存ボタン
+    private async Task SaveAsync()
+    {
+        if (await TrySaveAsync())
+        {
+            message = day.ToString("M月d日") + "の分を保存しました。";
+        }
+    }
+
+    // -----------------------------------------------------
+    // 日付の切り替え（変更があれば自動で保存。失敗したら切り替えない）
+    // -----------------------------------------------------
+    private async Task ChangeDayAsync(int offset)
+    {
+        if (hasChanges && !await TrySaveAsync())
+        {
+            return;
+        }
+
+        day = day.AddDays(offset);
+        ShowDay();
+        message = "";
+    }
+
+    // -----------------------------------------------------
+    // 再読み込み（PCなど、他の端末で保存した内容を取り込む）
+    // -----------------------------------------------------
+    private async Task ReloadAsync()
+    {
+        if (hasChanges)
+        {
+            message = "保存していない変更があります。先に保存してください。";
+            return;
+        }
+
+        busy = true;
+
+        try
+        {
+            await Repo.LoadAsync();
+            ShowDay();
+            message = "OneDrive から読み込み直しました。";
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            message = "読み込めませんでした：" + ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // 9.25時間 → "9時間15分"
+    private static string FormatHoursMinutes(double hours)
+    {
+        int totalMinutes = (int)Math.Round(hours * 60);
+        return (totalMinutes / 60) + "時間" + (totalMinutes % 60) + "分";
+    }
+
+    // 入力行1つ分の入れ物（就寝・起床の時刻だけ）
+    private class SleepRowModel
+    {
+        public TimeOnly Start { get; set; }
+        public TimeOnly End { get; set; }
+
+        // 入力欄に表示する文字（"04:37" の形）
+        public string StartText
+        {
+            get { return Start.ToString("HH:mm", CultureInfo.InvariantCulture); }
+        }
+
+        public string EndText
+        {
+            get { return End.ToString("HH:mm", CultureInfo.InvariantCulture); }
+        }
+    }
+}

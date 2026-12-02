@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="HealthWeb/HealthWeb.csproj" />
+  <Project Path="试睡.Core/试睡.Core.csproj" Id="3145d484-64b6-440f-b72b-17f8b540d229" />
+  <Project Path="试睡2/试睡2.csproj" />
+</Solution>

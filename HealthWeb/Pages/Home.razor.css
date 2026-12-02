@@ -1,0 +1,67 @@
+﻿/* 日付の切り替え */
+.day-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-size: 1.2rem;
+}
+
+    .day-bar button {
+        font-size: 1.1rem;
+        padding: 4px 16px;
+    }
+
+/* 入力行（スマホでは自動で折り返す） */
+.sleep-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 0;
+    border-bottom: 1px solid #eee;
+}
+
+.sleep-name {
+    font-weight: bold;
+    color: blue;
+    width: 4.5em;
+}
+
+.sleep-row input[type=time] {
+    font-size: 1rem;
+    padding: 2px 4px;
+}
+
+.sleep-hours {
+    width: 5.5em;
+    text-align: right;
+}
+
+/* ボタンの並び */
+.buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+}
+
+    .buttons button {
+        padding: 6px 14px;
+    }
+
+/* 合計 */
+.total {
+    font-weight: bold;
+    font-size: 1.1rem;
+    margin-top: 8px;
+}
+
+.overlap {
+    color: red;
+}
+
+/* 保存していない変更のお知らせ */
+.unsaved {
+    color: darkorange;
+}

@@ -1,0 +1,65 @@
+﻿@using 试睡.Core
+
+@* 24時間のタイムライン（横 1000、縦 70 の座標で描き、画面の幅に合わせて伸び縮みする） *@
+<svg viewBox="0 0 1000 70" style="width:100%; height:auto; background:white; border:1px solid #ddd;">
+
+    @* 目盛り（1時間ごと。6時間ごとは長い線と数字） *@
+    @for (int hour = 0; hour <= 24; hour++)
+    {
+        double x = X(hour);
+
+        if (hour % 6 == 0)
+        {
+            <g>
+                <line x1="@x" y1="22" x2="@x" y2="60" stroke="gray" />
+                <text x="@x" y="16" font-size="14" text-anchor="middle">@hour</text>
+            </g>
+        }
+        else
+        {
+            <line x1="@x" y1="26" x2="@x" y2="30" stroke="lightgray" />
+        }
+    }
+
+    @* 前の日の夜からの続き（薄い色） *@
+    @foreach (SleepRecord r in PreviousRecords)
+    {
+        @foreach (var seg in r.GetSegmentsOn(Day))
+        {
+            <rect x="@X(seg.From)" y="30" width="@(X(seg.To) - X(seg.From))" height="25" fill="lightsteelblue" />
+        }
+    }
+
+    @* この日に寝始めた睡眠（青） *@
+    @foreach (SleepRecord r in Records)
+    {
+        @foreach (var seg in r.GetSegmentsOn(Day))
+        {
+            <rect x="@X(seg.From)" y="30" width="@(X(seg.To) - X(seg.From))" height="25" fill="blue" />
+        }
+    }
+
+    @* 24時間の横線 *@
+    <line x1="@X(0)" y1="30" x2="@X(24)" y2="30" stroke="black" />
+</svg>
+
+@code {
+    // 表示する日（親のページから受け取る）
+    [Parameter] public DateTime Day { get; set; }
+
+    // この日に寝始めた睡眠（親のページから受け取る）
+    [Parameter] public List<SleepRecord> Records { get; set; } = new List<SleepRecord>();
+
+    // 前の日に寝始めた睡眠（親のページから受け取る）
+    [Parameter] public List<SleepRecord> PreviousRecords { get; set; } = new List<SleepRecord>();
+
+    // 帯の左端と、24時間分の長さ（SVG の座標で）
+    private const double Left = 20;
+    private const double Width = 960;
+
+    // 時刻（0～24）→ 横の位置
+    private double X(double hour)
+    {
+        return Left + Width * hour / 24.0;
+    }
+}
