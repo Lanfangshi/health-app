@@ -11,7 +11,26 @@
     <nav class="nav flex-column">
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
+                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> 睡眠
+            </NavLink>
+        </div>
+        @* ★追加（服薬・段階2）：服薬の入力画面へ *@
+        <div class="nav-item px-3">
+            @* ★変更（段階3）：Match="NavLinkMatch.All" … 「服薬の記録」を開いたときに、こちらまで光らないようにする *@
+            <NavLink class="nav-link" href="medication" Match="NavLinkMatch.All">
+                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> 服薬
+            </NavLink>
+        </div>
+        @* ★追加（服薬・段階3）：週ごとの表示画面へ *@
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="medication/week">
+                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> 服薬の記録
+            </NavLink>
+        </div>
+        @* ★追加（服薬・段階4）：薬の一覧（追加・中断・変更）へ *@
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="medication/medicines">
+                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> 薬の管理
             </NavLink>
         </div>
         <div class="nav-item px-3">

@@ -1,0 +1,88 @@
+@page "/medication/medicines"
+@using System.Globalization
+@using System.Linq
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.WebAssembly.Authentication
+@using 试睡.Core
+@attribute [Authorize]
+@inject OneDriveMedicationRepository Repo
+
+@* =========================================================
+   ★新規（服薬・段階4）：薬の一覧（使用中・中断中・終了）
+   ・薬の名前を押すと詳細画面へ
+   ========================================================= *@
+
+<PageTitle>薬の管理</PageTitle>
+
+@if (errorMessage != null)
+{
+    <p style="color:red">エラー：@errorMessage</p>
+}
+else if (!Repo.IsLoaded)
+{
+    <p>OneDrive から読み込み中…</p>
+}
+else
+{
+    List<Medicine> all = Repo.Store.GetAllMedicines();
+
+    // 用法の変更で古くなった版（新しい版がある薬）は一覧に出さない（詳細画面の履歴で見られる）
+    List<Medicine> latest = all.Where(m => !all.Any(other => other.PreviousId == m.Id)).ToList();
+
+    List<Medicine> active = latest.Where(m => m.EndDate == null && !m.IsPaused).ToList();
+    List<Medicine> paused = latest.Where(m => m.EndDate == null && m.IsPaused).ToList();
+    List<Medicine> ended = latest.Where(m => m.EndDate != null).ToList();
+
+    <div class="list-header">
+        <h3>薬の管理</h3>
+        <a class="add-button" href="medication/medicine/new">＋ 薬を追加</a>
+    </div>
+
+    @RenderGroup("使用中", active)
+    @RenderGroup("中断中", paused)
+    @RenderGroup("終了", ended)
+}
+
+@code {
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // 他の画面で読み込み済みなら、読み直さない（画面の切り替えを速くする）
+            if (!Repo.IsLoaded)
+            {
+                await Repo.LoadAsync();
+            }
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    // 1つのグループ（使用中など）の表示
+    private RenderFragment RenderGroup(string title, List<Medicine> medicines)
+    {
+        return @<section class="med-group">
+            <h4>@title（@medicines.Count）</h4>
+            @if (medicines.Count == 0)
+            {
+                <p class="empty">なし</p>
+            }
+            @foreach (Medicine m in medicines)
+            {
+                <a class="med-item" href="@("medication/medicine/" + m.Id)">
+                    <span class="name">@m.Name</span>
+                    <span class="info">@MedicineText.GetUsageText(m)　@MedicineText.GetSetsText(m)</span>
+                    <span class="info">@MedicineText.GetPeriodText(m)</span>
+                </a>
+            }
+        </section>;
+    }
+}

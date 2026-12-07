@@ -1,0 +1,437 @@
+@page "/medication/medicine/new"
+@page "/medication/medicine/{Id:guid}/edit"
+@page "/medication/medicine/{Id:guid}/change"
+@using System.Linq
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.WebAssembly.Authentication
+@using 试睡.Core
+@attribute [Authorize]
+@inject OneDriveMedicationRepository Repo
+@inject NavigationManager Navigation
+
+@* =========================================================
+   ★新規（服薬・段階4）：薬の追加・修正・変更（1つの画面を3つのアドレスで使い分ける）
+   ・new    ：新しい薬を追加
+   ・edit   ：入力の間違いを直す（同じ薬のまま書き換える → 過去の表示も変わる）
+   ・change ：ある日から用法を切り替える（元の薬を前の日で終了し、新しい版を作る）
+   ========================================================= *@
+
+<PageTitle>@GetTitle()</PageTitle>
+
+@if (errorMessage != null)
+{
+    <p style="color:red">エラー：@errorMessage</p>
+}
+else if (!Repo.IsLoaded || form == null)
+{
+    <p>読み込み中…</p>
+}
+else
+{
+    <h3>@GetTitle()</h3>
+
+    @if (mode == EditMode.Change)
+    {
+        <p class="hint">変更日の前の日までは元の内容、変更日からは新しい内容で表示されます。</p>
+    }
+
+    <div class="form">
+        <label class="field">
+            <span>薬の名前</span>
+            @* @bind：入力欄と変数を結びつける（入力欄を離れたときに form.Name に入る） *@
+            <input @bind="form.Name" />
+        </label>
+
+        <label class="field">
+            <span>分類</span>
+            @* list="categories"：今までに使った分類を候補として出す（自由に入力もできる） *@
+            <input @bind="form.Category" list="categories" />
+            <datalist id="categories">
+                @foreach (string category in GetCategories())
+                {
+                    <option value="@category"></option>
+                }
+            </datalist>
+        </label>
+
+        <div class="field">
+            <span>管理のしかた</span>
+            <div class="choices">
+                <label><input type="radio" name="kind" checked="@(form.Kind == MedicineKind.Times)" @onchange="() => form.Kind = MedicineKind.Times" /> 回数（1日◯回）</label>
+                <label><input type="radio" name="kind" checked="@(form.Kind == MedicineKind.Amount)" @onchange="() => form.Kind = MedicineKind.Amount" /> 粒数（1日◯粒まで）</label>
+                <label><input type="radio" name="kind" checked="@(form.Kind == MedicineKind.AsNeeded)" @onchange="() => form.Kind = MedicineKind.AsNeeded" /> 不定期</label>
+            </div>
+        </div>
+
+        @if (form.Kind == MedicineKind.Times)
+        {
+            <label class="field">
+                <span>1日の回数</span>
+                <input type="number" min="1" max="10" @bind="form.TimesPerDay" />
+            </label>
+            <label class="field">
+                <span>1回の量の表示（任意）</span>
+                <input @bind="form.DoseText" placeholder="例：2噴霧" />
+            </label>
+        }
+        else if (form.Kind == MedicineKind.Amount)
+        {
+            <label class="field">
+                <span>1日の上限</span>
+                <input type="number" min="1" max="30" @bind="form.MaxAmount" />
+            </label>
+            <label class="field">
+                <span>単位</span>
+                <input @bind="form.AmountUnit" placeholder="例：粒" />
+            </label>
+        }
+
+        <div class="field">
+            <span>セット</span>
+            <div class="choices">
+                @foreach (string setName in MedicationSets.Order)
+                {
+                    string set = setName;
+                    <label>
+                        <input type="checkbox" checked="@form.Sets.Contains(set)" @onchange="() => ToggleSet(set)" />
+                        @set
+                    </label>
+                }
+            </div>
+        </div>
+
+        @if (GetSetWarning() is string warning)
+        {
+            <p class="warning">@warning</p>
+        }
+
+        <label class="field">
+            <span>@(mode == EditMode.Change ? "変更日（この日から新しい内容）" : "開始日")</span>
+            <input type="date" value="@form.DateText" @onchange="e => form.DateText = e.Value?.ToString() ?? form.DateText" />
+        </label>
+
+        <label class="field">
+            <span>メモ（任意）</span>
+            <textarea rows="2" @bind="form.Note"></textarea>
+        </label>
+    </div>
+
+    <div class="buttons">
+        <button class="save-button" @onclick="SaveAsync" disabled="@busy">保存</button>
+        <a href="@GetBackUrl()">やめる</a>
+    </div>
+
+    <p class="message">@message</p>
+}
+
+@code {
+    private static readonly TimeSpan DayBoundary = TimeSpan.FromHours(4);
+
+    private enum EditMode { New, Edit, Change }
+
+    // 追加のときは null、修正・変更のときは元の薬の番号
+    [Parameter]
+    public Guid? Id { get; set; }
+
+    private EditMode mode = EditMode.New;
+    private MedicineForm? form;
+    private bool busy = false;
+    private string? errorMessage;
+    private string message = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (!Repo.IsLoaded)
+            {
+                await Repo.LoadAsync();
+            }
+
+            DateOnly today = MedicationStore.GetTargetDate(DateTime.Now, DayBoundary);
+
+            if (Id == null)
+            {
+                mode = EditMode.New;
+                form = new MedicineForm { DateText = MedicineText.ToInputText(today) };
+                return;
+            }
+
+            // アドレスの最後が /change なら変更、それ以外は修正
+            mode = Navigation.Uri.EndsWith("/change") ? EditMode.Change : EditMode.Edit;
+
+            Medicine? medicine = Repo.Store.FindMedicine(Id.Value);
+
+            if (medicine == null)
+            {
+                errorMessage = "この薬は見つかりませんでした。";
+                return;
+            }
+
+            form = MedicineForm.FromMedicine(medicine);
+
+            if (mode == EditMode.Change)
+            {
+                form.DateText = MedicineText.ToInputText(today);   // 変更日の初期値は今日
+            }
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private string GetTitle()
+    {
+        switch (mode)
+        {
+            case EditMode.Edit: return "薬の内容を修正";
+            case EditMode.Change: return "用法を変更";
+            default: return "薬を追加";
+        }
+    }
+
+    private string GetBackUrl()
+    {
+        return Id == null ? "medication/medicines" : "medication/medicine/" + Id;
+    }
+
+    // 今までに使った分類（候補として出す）
+    private List<string> GetCategories()
+    {
+        return Repo.Store.GetAllMedicines()
+            .Select(m => m.Category)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct()
+            .ToList();
+    }
+
+    private void ToggleSet(string setName)
+    {
+        if (form == null)
+        {
+            return;
+        }
+
+        if (!form.Sets.Remove(setName))
+        {
+            form.Sets.Add(setName);
+        }
+    }
+
+    // セットと回数が合っていないときの注意（保存はできる）
+    // 例：1日3回なのに朝セットだけ → 昼・夜の分を入力画面でチェックできない
+    private string? GetSetWarning()
+    {
+        if (form == null || form.Kind != MedicineKind.Times || form.Sets.Contains(MedicationSets.Anytime))
+        {
+            return null;
+        }
+
+        int setCount = form.Sets.Count;
+
+        if (setCount > 0 && setCount != form.TimesPerDay)
+        {
+            return "1日" + form.TimesPerDay + "回ですが、セットは" + setCount + "つです。"
+                 + "入力画面では、セットの数の分だけチェック欄が出ます。";
+        }
+
+        return null;
+    }
+
+    // -----------------------------------------------------
+    // 保存
+    // -----------------------------------------------------
+    private async Task SaveAsync()
+    {
+        if (form == null)
+        {
+            return;
+        }
+
+        // ----- 入力の確認 -----
+        string? error = form.Validate();
+        DateOnly? date = MedicineText.ParseInputDate(form.DateText);
+
+        if (error == null && date == null)
+        {
+            error = "日付を入力してください。";
+        }
+
+        Medicine? original = Id != null ? Repo.Store.FindMedicine(Id.Value) : null;
+
+        if (error == null && mode == EditMode.Change && original != null && date!.Value <= original.StartDate)
+        {
+            error = "変更日は、元の開始日（" + MedicineText.FormatDate(original.StartDate) + "）より後にしてください。";
+        }
+
+        if (error != null)
+        {
+            message = error;
+            return;
+        }
+
+        // ----- Store に反映 -----
+        Guid showId;
+
+        if (mode == EditMode.New)
+        {
+            Medicine medicine = new Medicine { StartDate = date!.Value };
+            form.ApplyTo(medicine);
+            Repo.Store.SaveMedicine(medicine);
+            showId = medicine.Id;
+        }
+        else if (mode == EditMode.Edit && original != null)
+        {
+            form.ApplyTo(original);
+            original.StartDate = date!.Value;
+            Repo.Store.SaveMedicine(original);
+            showId = original.Id;
+        }
+        else if (mode == EditMode.Change && original != null)
+        {
+            Medicine newVersion = new Medicine { PhotoPath = original.PhotoPath };
+            form.ApplyTo(newVersion);
+            Repo.Store.ChangeMedicine(original.Id, newVersion, date!.Value);
+            showId = newVersion.Id;   // ChangeMedicine の中で新しい番号が入る
+        }
+        else
+        {
+            return;
+        }
+
+        // ----- OneDrive に保存して、詳細画面へ移る -----
+        busy = true;
+
+        try
+        {
+            await Repo.SaveAsync();
+
+            // NavigateTo：別のページへ移る（ボタンを押したあとに、コードからページを切り替える）
+            Navigation.NavigateTo("medication/medicine/" + showId);
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            message = "保存できませんでした：" + ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // =====================================================
+    // 入力欄の内容（保存するまでは Medicine を書き換えない）
+    // =====================================================
+    private enum MedicineKind { Times, Amount, AsNeeded }
+
+    private class MedicineForm
+    {
+        public string Name { get; set; } = "";
+        public string Category { get; set; } = "";
+        public MedicineKind Kind { get; set; } = MedicineKind.Times;
+        public int TimesPerDay { get; set; } = 1;
+        public string? DoseText { get; set; }
+        public int MaxAmount { get; set; } = 7;
+        public string AmountUnit { get; set; } = "粒";
+        public HashSet<string> Sets { get; set; } = new HashSet<string>();
+        public string DateText { get; set; } = "";
+        public string? Note { get; set; }
+
+        // 薬 → 入力欄
+        public static MedicineForm FromMedicine(Medicine medicine)
+        {
+            var form = new MedicineForm
+            {
+                Name = medicine.Name,
+                Category = medicine.Category,
+                TimesPerDay = medicine.TimesPerDay,
+                DoseText = medicine.DoseText,
+                MaxAmount = medicine.MaxAmountPerDay ?? 7,
+                AmountUnit = medicine.IsAsNeeded || string.IsNullOrEmpty(medicine.AmountUnit) ? "粒" : medicine.AmountUnit,
+                Sets = new HashSet<string>(medicine.Groups),
+                DateText = MedicineText.ToInputText(medicine.StartDate),
+                Note = medicine.Note
+            };
+
+            if (medicine.IsAmountBased)
+            {
+                form.Kind = MedicineKind.Amount;
+            }
+            else if (medicine.IsAsNeeded)
+            {
+                form.Kind = MedicineKind.AsNeeded;
+            }
+
+            return form;
+        }
+
+        // 入力の確認（問題がなければ null）
+        public string? Validate()
+        {
+            if (string.IsNullOrWhiteSpace(Name))
+            {
+                return "薬の名前を入力してください。";
+            }
+
+            if (Sets.Count == 0)
+            {
+                return "セットを1つ以上選んでください（入力画面に出すため）。";
+            }
+
+            if (Kind == MedicineKind.Times && (TimesPerDay < 1 || TimesPerDay > 10))
+            {
+                return "1日の回数は 1～10 にしてください。";
+            }
+
+            if (Kind == MedicineKind.Amount && (MaxAmount < 1 || MaxAmount > 30))
+            {
+                return "1日の上限は 1～30 にしてください。";
+            }
+
+            return null;
+        }
+
+        // 入力欄 → 薬（番号・期間・中断の履歴・写真には触らない）
+        public void ApplyTo(Medicine medicine)
+        {
+            medicine.Name = Name.Trim();
+            medicine.Category = Category.Trim();
+            medicine.Groups = Sets.OrderBy(s => MedicationSets.SortKey(s)).ToList();
+            medicine.Note = string.IsNullOrWhiteSpace(Note) ? null : Note.Trim();
+
+            // いったん「回数の薬」の形に戻してから、選んだ管理のしかたに合わせる
+            medicine.TimesPerDay = 1;
+            medicine.DoseText = null;
+            medicine.MaxAmountPerDay = null;
+            medicine.AmountUnit = "";
+            medicine.IsAsNeeded = false;
+
+            switch (Kind)
+            {
+                case MedicineKind.Times:
+                    medicine.TimesPerDay = TimesPerDay;
+                    medicine.DoseText = string.IsNullOrWhiteSpace(DoseText) ? null : DoseText.Trim();
+                    break;
+
+                case MedicineKind.Amount:
+                    medicine.MaxAmountPerDay = MaxAmount;
+                    medicine.AmountUnit = string.IsNullOrWhiteSpace(AmountUnit) ? "粒" : AmountUnit.Trim();
+                    break;
+
+                case MedicineKind.AsNeeded:
+                    medicine.IsAsNeeded = true;
+                    medicine.AmountUnit = "回";
+                    break;
+            }
+        }
+    }
+}

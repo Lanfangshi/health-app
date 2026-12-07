@@ -1,0 +1,290 @@
+@page "/medication/medicine/{Id:guid}"
+@using System.Linq
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.WebAssembly.Authentication
+@using 试睡.Core
+@attribute [Authorize]
+@inject OneDriveMedicationRepository Repo
+
+@* =========================================================
+   ★新規（服薬・段階4）：薬の詳細画面
+   ・アドレスの {Id:guid} の部分が、下の Id に入る
+     例：medication/medicine/3f2a… → Id = 3f2a…
+   ・中断・再開・終了は、日付を選んでからボタンを押す
+   ========================================================= *@
+
+<PageTitle>薬の詳細</PageTitle>
+
+<a class="back-link" href="medication/medicines">← 薬の一覧へ</a>
+
+@if (errorMessage != null)
+{
+    <p style="color:red">エラー：@errorMessage</p>
+}
+else if (!Repo.IsLoaded)
+{
+    <p>OneDrive から読み込み中…</p>
+}
+else if (Repo.Store.FindMedicine(Id) is not Medicine medicine)
+{
+    <p>この薬は見つかりませんでした。</p>
+}
+else
+{
+    DateOnly today = GetToday();
+    List<Medicine> history = Repo.Store.GetHistory(medicine);
+
+    <h3 class="med-title">
+        @medicine.Name
+        <span class="status-badge @GetStatusClass(medicine)">@GetStatusText(medicine)</span>
+    </h3>
+
+    @* ===== 写真（段階4-2で追加） ===== *@
+    <div class="photo-box">写真は次の段階で追加します</div>
+
+    @* ===== 基本の情報 ===== *@
+    <table class="info-table">
+        <tr><th>分類</th><td>@medicine.Category</td></tr>
+        <tr><th>用法</th><td>@MedicineText.GetUsageText(medicine)</td></tr>
+        <tr><th>セット</th><td>@MedicineText.GetSetsText(medicine)</td></tr>
+        <tr><th>期間</th><td>@MedicineText.GetPeriodText(medicine)</td></tr>
+        @if (!string.IsNullOrEmpty(medicine.Note))
+        {
+            <tr><th>メモ</th><td>@medicine.Note</td></tr>
+        }
+        @if (!medicine.IsCountUp)
+        {
+            <tr><th>服薬率</th><td>直近7日 @GetAdherenceText(medicine, today, 7)　直近30日 @GetAdherenceText(medicine, today, 30)</td></tr>
+        }
+    </table>
+
+    @* ===== 中断・再開・終了 ===== *@
+    <section class="action-box">
+        <div class="action-line">
+            <span>日付</span>
+            <input type="date" value="@actionDateText" @onchange="e => actionDateText = e.Value?.ToString() ?? actionDateText" />
+        </div>
+
+        <div class="action-line">
+            @if (HasNewerVersion(medicine))
+            {
+                <span class="hint">用法を変更したため、新しい版に切り替わっています（下の履歴から開けます）。</span>
+            }
+            else if (medicine.EndDate != null)
+            {
+                <button @onclick="() => CancelEndAsync(medicine)">終了を取り消す</button>
+            }
+            else if (medicine.IsPaused)
+            {
+                <button @onclick="() => ResumeAsync(medicine)">この日から再開</button>
+            }
+            else
+            {
+                <button @onclick="() => PauseAsync(medicine)">この日から中断</button>
+                <button @onclick="() => confirmEnd = true">この日で終了</button>
+            }
+        </div>
+
+        @if (confirmEnd)
+        {
+            <div class="confirm">
+                <span>@FormatActionDate() まで飲んで、終了します。よろしいですか？</span>
+                <button @onclick="() => EndAsync(medicine)">終了する</button>
+                <button @onclick="() => confirmEnd = false">やめる</button>
+            </div>
+        }
+
+        @if (medicine.EndDate == null)
+        {
+            <div class="action-line">
+                <a class="link-button" href="@("medication/medicine/" + medicine.Id + "/edit")">内容を修正</a>
+                <a class="link-button" href="@("medication/medicine/" + medicine.Id + "/change")">用法を変更</a>
+            </div>
+            <p class="hint">
+                修正：入力の間違いを直す（過去の表示も変わる）／
+                変更：ある日から用法を切り替える（過去の表示は元のまま）
+            </p>
+        }
+    </section>
+
+    @* ===== 変更の履歴 ===== *@
+    @if (history.Count > 1)
+    {
+        <section class="history">
+            <h4>変更の履歴</h4>
+            @foreach (Medicine version in history)
+            {
+                <a class="history-item @(version.Id == medicine.Id ? "current" : "")"
+                   href="@("medication/medicine/" + version.Id)">
+                    <span>@MedicineText.GetPeriodText(version)</span>
+                    <span>@MedicineText.GetUsageText(version)　@MedicineText.GetSetsText(version)</span>
+                </a>
+            }
+        </section>
+    }
+
+    <p class="message">@message</p>
+}
+
+@code {
+    private static readonly TimeSpan DayBoundary = TimeSpan.FromHours(4);
+
+    // アドレスから受け取る薬の番号
+    [Parameter]
+    public Guid Id { get; set; }
+
+    // 中断・再開・終了に使う日付（入力欄の文字。最初は今日）
+    private string actionDateText = MedicineText.ToInputText(GetToday());
+
+    // 「終了しますか？」を出しているか
+    private bool confirmEnd = false;
+
+    private string? errorMessage;
+    private string message = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (!Repo.IsLoaded)
+            {
+                await Repo.LoadAsync();
+            }
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    // 同じページのまま、別の薬（履歴の別の版）に移ったとき
+    protected override void OnParametersSet()
+    {
+        confirmEnd = false;
+        message = "";
+    }
+
+    private static DateOnly GetToday()
+    {
+        return MedicationStore.GetTargetDate(DateTime.Now, DayBoundary);
+    }
+
+    // 用法の変更で、この薬を元にした新しい版があるか
+    private bool HasNewerVersion(Medicine medicine)
+    {
+        return Repo.Store.GetAllMedicines().Any(m => m.PreviousId == medicine.Id);
+    }
+
+    private static string GetStatusText(Medicine medicine)
+    {
+        if (medicine.EndDate != null)
+        {
+            return "終了";
+        }
+
+        return medicine.IsPaused ? "中断中" : "使用中";
+    }
+
+    private static string GetStatusClass(Medicine medicine)
+    {
+        if (medicine.EndDate != null)
+        {
+            return "ended";
+        }
+
+        return medicine.IsPaused ? "paused" : "active";
+    }
+
+    // "85%（17/20回）"
+    private string GetAdherenceText(Medicine medicine, DateOnly today, int days)
+    {
+        (int taken, int expected) = Repo.Store.CalcAdherence(medicine, today.AddDays(-(days - 1)), today);
+
+        if (expected == 0)
+        {
+            return "―";
+        }
+
+        int percent = (int)Math.Round(taken * 100.0 / expected);
+        return percent + "%（" + taken + "/" + expected + "回）";
+    }
+
+    private string FormatActionDate()
+    {
+        DateOnly? date = MedicineText.ParseInputDate(actionDateText);
+        return date != null ? MedicineText.FormatDay(date.Value) : "（日付が正しくありません）";
+    }
+
+    // -----------------------------------------------------
+    // 中断・再開・終了（日付を読み取ってから、Store に頼んで保存）
+    // -----------------------------------------------------
+    private async Task PauseAsync(Medicine medicine)
+    {
+        DateOnly? date = MedicineText.ParseInputDate(actionDateText);
+
+        if (date == null || date.Value < medicine.StartDate)
+        {
+            message = "日付を確認してください（開始日より前にはできません）。";
+            return;
+        }
+
+        Repo.Store.PauseMedicine(medicine.Id, date.Value);
+        await SaveAsync(MedicineText.FormatDay(date.Value) + "から中断しました。");
+    }
+
+    private async Task ResumeAsync(Medicine medicine)
+    {
+        DateOnly? date = MedicineText.ParseInputDate(actionDateText);
+
+        if (date == null)
+        {
+            message = "日付を確認してください。";
+            return;
+        }
+
+        Repo.Store.ResumeMedicine(medicine.Id, date.Value);
+        await SaveAsync(MedicineText.FormatDay(date.Value) + "から再開しました。");
+    }
+
+    private async Task EndAsync(Medicine medicine)
+    {
+        DateOnly? date = MedicineText.ParseInputDate(actionDateText);
+        confirmEnd = false;
+
+        if (date == null || date.Value < medicine.StartDate)
+        {
+            message = "日付を確認してください（開始日より前にはできません）。";
+            return;
+        }
+
+        Repo.Store.EndMedicine(medicine.Id, date.Value);
+        await SaveAsync(MedicineText.FormatDay(date.Value) + "で終了しました。");
+    }
+
+    private async Task CancelEndAsync(Medicine medicine)
+    {
+        Repo.Store.CancelEnd(medicine.Id);
+        await SaveAsync("終了を取り消しました。");
+    }
+
+    private async Task SaveAsync(string doneMessage)
+    {
+        try
+        {
+            await Repo.SaveAsync();
+            message = doneMessage;
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            message = "保存できませんでした：" + ex.Message;
+        }
+    }
+}

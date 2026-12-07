@@ -1,0 +1,367 @@
+@page "/medication/week"
+@using System.Globalization
+@using System.Linq
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.WebAssembly.Authentication
+@using 试睡.Core
+@attribute [Authorize]
+@inject OneDriveMedicationRepository Repo
+
+@* =========================================================
+   ★新規（服薬・段階3）：週ごとの表示画面
+   ・PC：日付を縦、薬を横に並べた表
+   ・スマホ：薬を1つ選んで、その薬だけを縦に表示
+   ・どちらを出すかは、CSS（画面の幅）で切り替える
+   ========================================================= *@
+
+<PageTitle>服薬の記録</PageTitle>
+
+@if (errorMessage != null)
+{
+    <p style="color:red">エラー：@errorMessage</p>
+}
+else if (!Repo.IsLoaded)
+{
+    <p>OneDrive から読み込み中…</p>
+}
+else
+{
+    List<Medicine> medicines = Repo.Store.GetMedicinesActiveInRange(weekStart, weekEnd);
+    List<DateOnly> days = GetDaysNewestFirst();
+
+    @* ===== 期間の切り替え ===== *@
+    <div class="week-bar">
+        <button @onclick="() => ChangeWeek(-1)">前週</button>
+        <strong>@FormatDay(weekStart) ～ @FormatDay(weekEnd)</strong>
+        <button @onclick="() => ChangeWeek(1)">次週</button>
+        @if (weekStart != MedicationStore.GetWeekStart(GetToday()))
+        {
+            <button @onclick="GoThisWeek">今週</button>
+        }
+    </div>
+
+    <div class="options">
+        <label>
+            <input type="checkbox" checked="@showInterval" @onchange="() => showInterval = !showInterval" />
+            前回からの間隔を表示
+        </label>
+        <button @onclick="SyncAsync" disabled="@busy">最新の内容を取り込む</button>
+    </div>
+
+    @if (medicines.Count == 0)
+    {
+        <p>この週に使っていた薬はありません。</p>
+    }
+    else
+    {
+        @* ===== PC：表 ===== *@
+        <div class="pc-view">
+            <table class="week-table">
+                <thead>
+                    <tr>
+                        <th class="day-col">日付</th>
+                        @foreach (Medicine m in medicines)
+                        {
+                            <th>
+                                @* ★変更（段階4）：薬の名前を押すと詳細画面へ *@
+                                <a href="@("medication/medicine/" + m.Id)">@m.Name</a>
+                                <div class="sub">@GetUsageText(m)</div>
+                            </th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (DateOnly d in days)
+                    {
+                        <tr class="@(d == GetToday() ? "today" : "")">
+                            <td class="day-col">@FormatDay(d)</td>
+                            @foreach (Medicine m in medicines)
+                            {
+                                <td>@RenderCell(m, d)</td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        @* ===== スマホ：薬ごと ===== *@
+        <div class="phone-view">
+            <div class="med-tabs">
+                @foreach (Medicine m in medicines)
+                {
+                    Medicine med = m;
+                    <button class="@(IsSelected(med, medicines) ? "selected" : "")" @onclick="() => selectedId = med.Id">
+                        @med.Name
+                    </button>
+                }
+            </div>
+
+            @{
+                Medicine selected = medicines.FirstOrDefault(m => m.Id == selectedId) ?? medicines[0];
+            }
+            <h3 class="phone-title"><a href="@("medication/medicine/" + selected.Id)">@selected.Name</a> <span class="sub">@GetUsageText(selected)</span></h3>
+
+            @foreach (DateOnly d in days)
+            {
+                <div class="phone-row @(d == GetToday() ? "today" : "")">
+                    <div class="day-col">@FormatDay(d)</div>
+                    <div>@RenderCell(selected, d)</div>
+                </div>
+            }
+        </div>
+    }
+
+    <p class="message">@message</p>
+}
+
+@code {
+    // 日の区切り（入力画面と同じ。夜勤用）
+    private static readonly TimeSpan DayBoundary = TimeSpan.FromHours(4);
+
+    private static readonly string[] WeekdayNames = { "日", "月", "火", "水", "木", "金", "土" };
+
+    // 表示している週（月曜日～日曜日）
+    private DateOnly weekStart = MedicationStore.GetWeekStart(GetToday());
+
+    private DateOnly weekEnd
+    {
+        get { return weekStart.AddDays(6); }
+    }
+
+    // 間隔を表示するか
+    private bool showInterval = false;
+
+    // スマホで選んでいる薬（まだ選んでいなければ、先頭の薬）
+    private Guid? selectedId;
+
+    private bool busy = false;
+    private string? errorMessage;
+    private string message = "";
+
+    // -----------------------------------------------------
+    // ページが開かれたとき
+    // -----------------------------------------------------
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await Repo.LoadAsync();
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private static DateOnly GetToday()
+    {
+        return MedicationStore.GetTargetDate(DateTime.Now, DayBoundary);
+    }
+
+    // "12月6日（日）"
+    private static string FormatDay(DateOnly d)
+    {
+        return d.ToString("M月d日", CultureInfo.InvariantCulture) + "（" + WeekdayNames[(int)d.DayOfWeek] + "）";
+    }
+
+    // 新しい日付が上（日曜日 → 月曜日）
+    private List<DateOnly> GetDaysNewestFirst()
+    {
+        var days = new List<DateOnly>();
+
+        for (int i = 6; i >= 0; i--)
+        {
+            days.Add(weekStart.AddDays(i));
+        }
+
+        return days;
+    }
+
+    private void ChangeWeek(int offset)
+    {
+        weekStart = weekStart.AddDays(7 * offset);
+        message = "";
+    }
+
+    private void GoThisWeek()
+    {
+        weekStart = MedicationStore.GetWeekStart(GetToday());
+        message = "";
+    }
+
+    private bool IsSelected(Medicine medicine, List<Medicine> medicines)
+    {
+        Guid current = selectedId ?? medicines[0].Id;
+        return medicine.Id == current;
+    }
+
+    // 薬の名前の下に出す説明（"1日3回" など）
+    private static string GetUsageText(Medicine medicine)
+    {
+        if (medicine.IsAmountBased)
+        {
+            return "1日" + medicine.MaxAmountPerDay + medicine.AmountUnit + "まで";
+        }
+
+        if (medicine.IsAsNeeded)
+        {
+            return "不定期";
+        }
+
+        string text = "1日" + medicine.TimesPerDay + "回";
+
+        if (medicine.DoseText != null)
+        {
+            text += "・" + medicine.DoseText;
+        }
+
+        return text;
+    }
+
+    // -----------------------------------------------------
+    // 1マス分の表示を作る
+    // ・RenderFragment：画面の部品を、メソッドの中で組み立てて返す書き方
+    //   （表とスマホの両方で同じマスを使うため）
+    // -----------------------------------------------------
+    private RenderFragment RenderCell(Medicine medicine, DateOnly day)
+    {
+        return @<span class="cell">
+            @foreach (CellItem item in GetCellItems(medicine, day))
+            {
+                <span class="@item.CssClass">
+                    @if (item.Interval != null)
+                    {
+                        <span class="interval">(@item.Interval)</span>
+                    }
+                    @item.Text
+                </span>
+            }
+        </span>;
+    }
+
+    // 1マスの中身（時刻・足りない回・持参忘れ）を順に並べる
+    private List<CellItem> GetCellItems(Medicine medicine, DateOnly day)
+    {
+        var items = new List<CellItem>();
+
+        if (!medicine.IsActiveOn(day))
+        {
+            items.Add(new CellItem { Text = "", CssClass = "inactive" });
+            return items;
+        }
+
+        int takenCount = 0;
+        int amountSum = 0;
+
+        foreach (DoseLog log in Repo.Store.GetLogsOn(medicine.Id, day))
+        {
+            if (log.Status == DoseStatus.NotCarried)
+            {
+                string refill = log.NeedsRefill ? "（未補充）" : "";
+                items.Add(new CellItem { Text = "⚠持参忘れ" + refill, CssClass = "not-carried" });
+                continue;
+            }
+
+            takenCount++;
+            amountSum += log.Amount;
+
+            items.Add(new CellItem
+            {
+                // ★変更：粒数の薬は、まとめて飲んだ粒数も出す（例：08:15 3粒）
+                Text = medicine.IsAmountBased
+                    ? FormatTime(log.TakenAt, day) + " " + log.Amount + medicine.AmountUnit
+                    : FormatTime(log.TakenAt, day),
+                Interval = showInterval ? GetIntervalText(medicine, log) : null,
+                CssClass = "taken"
+            });
+        }
+
+        if (medicine.IsAmountBased)
+        {
+            // 粒数の薬：合計を最後に出す
+            string css = amountSum > medicine.MaxAmountPerDay ? "total over" : "total";
+            items.Add(new CellItem { Text = "計" + amountSum + medicine.AmountUnit, CssClass = css });
+        }
+        else if (!medicine.IsAsNeeded)
+        {
+            // 回数の薬：足りない回を「―」で出す（過去の日だけ色を付ける）
+            string css = day < GetToday() ? "missing past" : "missing";
+
+            for (int i = takenCount; i < medicine.TimesPerDay; i++)
+            {
+                items.Add(new CellItem { Text = "―", CssClass = css });
+            }
+        }
+        else if (takenCount == 0)
+        {
+            items.Add(new CellItem { Text = "", CssClass = "missing" });   // 不定期で飲まなかった日は空欄
+        }
+
+        return items;
+    }
+
+    // 時刻の文字（対象日の翌日の夜中なら「翌02:30」）
+    private static string FormatTime(DateTime takenAt, DateOnly day)
+    {
+        string time = takenAt.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        if (DateOnly.FromDateTime(takenAt) > day)
+        {
+            return "翌" + time;
+        }
+
+        return time;
+    }
+
+    // 前回（前日の分も含む）からの間隔（例："5h25"）。前回がなければ null
+    private string? GetIntervalText(Medicine medicine, DoseLog log)
+    {
+        DoseLog? previous = Repo.Store.GetPreviousTakenLog(medicine.Id, log.TakenAt);
+
+        if (previous == null)
+        {
+            return null;
+        }
+
+        TimeSpan span = log.TakenAt - previous.TakenAt;
+        int totalMinutes = (int)Math.Round(span.TotalMinutes);
+        return (totalMinutes / 60) + "h" + (totalMinutes % 60).ToString("00");
+    }
+
+    // 最新の内容を取り込む（入力画面と同じ。保存の処理で他の端末の記録と合わせる）
+    private async Task SyncAsync()
+    {
+        busy = true;
+
+        try
+        {
+            await Repo.SaveAsync();
+            message = "最新の内容を取り込みました。";
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            message = "取り込めませんでした：" + ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    // 1マスの中の部品1つ分
+    private class CellItem
+    {
+        public string Text { get; set; } = "";
+        public string? Interval { get; set; }
+        public string CssClass { get; set; } = "";
+    }
+}

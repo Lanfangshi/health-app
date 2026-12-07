@@ -1,0 +1,53 @@
+/* ★新規（服薬・段階4）：薬の一覧 */
+.list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.add-button {
+    padding: 8px 14px;
+    background: #1b6ec2;
+    color: white;
+    border-radius: 6px;
+    text-decoration: none;
+}
+
+.med-group {
+    margin-bottom: 16px;
+}
+
+    .med-group h4 {
+        font-size: 1rem;
+        color: #555;
+        border-bottom: 2px solid #ddd;
+        padding-bottom: 4px;
+    }
+
+.empty {
+    color: #999;
+}
+
+.med-item {
+    display: flex;
+    flex-direction: column;
+    padding: 10px 6px;
+    border-bottom: 1px solid #eee;
+    color: inherit;
+    text-decoration: none;
+}
+
+    .med-item:hover {
+        background: #f5f9ff;
+    }
+
+    .med-item .name {
+        font-weight: bold;
+        font-size: 1.05rem;
+    }
+
+    .med-item .info {
+        font-size: 0.9rem;
+        color: #666;
+    }

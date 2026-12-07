@@ -1,0 +1,210 @@
+/* ★新規（服薬・段階2）：服薬の入力画面（スマホで押しやすい大きさ） */
+
+/* 日付の切り替え（睡眠と同じ） */
+.day-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-size: 1.2rem;
+}
+
+    .day-bar button {
+        font-size: 1.1rem;
+        padding: 4px 16px;
+    }
+
+/* 補充の警告 */
+.refill-warning {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px;
+    margin-bottom: 8px;
+    background: #fff3cd;
+    border: 1px solid #f0c36d;
+    border-radius: 6px;
+    font-weight: bold;
+}
+
+/* 取り消し */
+.undo-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    background: #e8f0fe;
+    border-radius: 6px;
+}
+
+    .undo-bar span {
+        flex: 1;
+    }
+
+/* セット */
+.med-set {
+    margin-bottom: 16px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+.set-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 2px solid #ccc;
+    font-size: 1.1rem;
+}
+
+.set-progress {
+    color: #555;
+}
+
+.bulk-button {
+    margin-left: auto;
+    padding: 6px 12px;
+}
+
+/* 薬の行 */
+.med-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    border-bottom: 1px solid #eee;
+}
+
+    .med-row.done .med-name {
+        color: #888;
+    }
+
+.med-check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 12em;
+    cursor: pointer;
+}
+
+    /* チェック欄を大きく（指で押しやすく） */
+    .med-check input[type=checkbox] {
+        width: 28px;
+        height: 28px;
+    }
+
+.med-name {
+    font-weight: bold;
+    font-size: 1.05rem;
+}
+
+.dose-text {
+    color: #555;
+    font-size: 0.9rem;
+}
+
+.dots {
+    letter-spacing: 2px;
+    color: #2a7;
+}
+
+.time {
+    width: 3.5em;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.refill-badge {
+    color: #c60;
+    font-size: 0.9rem;
+}
+
+.more-button,
+.plus-button {
+    padding: 6px 12px;
+    font-size: 1rem;
+}
+
+.amount {
+    flex: 1;
+}
+
+    .amount.over {
+        color: red;
+        font-weight: bold;
+    }
+
+/* まとめて記録・⋯ の中身 */
+.bulk-panel,
+.menu-panel {
+    background: #f7f7f7;
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin: 6px 0;
+}
+
+.bulk-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+}
+
+    .bulk-item input[type=checkbox] {
+        width: 24px;
+        height: 24px;
+    }
+
+.panel-buttons,
+.menu-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+    .menu-line input[type=time] {
+        font-size: 1rem;
+        padding: 2px 4px;
+    }
+
+/* 保存の状態 */
+.status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.message {
+    color: #555;
+}
+
+/* ★追加（段階3）：粒数のボタン（1～7粒） */
+.amount-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 0 10px;
+    border-bottom: 1px solid #eee;
+}
+
+    .amount-buttons button {
+        min-width: 3.2em;
+        min-height: 40px;
+        font-size: 1rem;
+    }
+
+        /* 押すと上限を超える粒数 */
+        .amount-buttons button.over {
+            color: #c00;
+            border-color: #e99;
+        }

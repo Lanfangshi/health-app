@@ -1,0 +1,602 @@
+@page "/medication"
+@using System.Globalization
+@using System.Linq
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.WebAssembly.Authentication
+@using 试睡.Core
+@attribute [Authorize]
+@inject OneDriveMedicationRepository Repo
+
+@* =========================================================
+   ★新規（服薬・段階2）：服薬の入力画面（スマホでチェックする形）
+   ・1つずつチェック：タップした薬だけ、その時刻で記録
+   ・まとめて記録：まだの薬を一覧で確認してから、まとめて記録
+   ・タップするたびに自動で保存（保存ボタンはない）
+   ========================================================= *@
+
+<PageTitle>服薬</PageTitle>
+
+@if (errorMessage != null)
+{
+    <p style="color:red">エラー：@errorMessage</p>
+}
+else if (!Repo.IsLoaded)
+{
+    <p>OneDrive から読み込み中…</p>
+}
+else
+{
+    @* ===== 日付の切り替え ===== *@
+    <div class="day-bar">
+        <button @onclick="() => ChangeDay(-1)">◀</button>
+        <strong>@FormatDay(day)</strong>
+        <button @onclick="() => ChangeDay(1)">▶</button>
+        @if (day != GetToday())
+        {
+            <button @onclick="GoToday">今日</button>
+        }
+    </div>
+
+    @* ===== 補充が必要な薬（補充するまで消えない） ===== *@
+    @foreach (DoseLog refill in Repo.Store.GetPendingRefills())
+    {
+        <div class="refill-warning">
+            <span>⚠ 補充が必要：@GetMedicineName(refill.MedicineId)（@refill.TargetDate.ToString("M/d", CultureInfo.InvariantCulture) の分）</span>
+            <button @onclick="() => MarkRefilledAsync(refill.Id)">補充した</button>
+        </div>
+    }
+
+    @* ===== 直前の記録の取り消し ===== *@
+    @if (lastAddedIds.Count > 0)
+    {
+        <div class="undo-bar">
+            <span>@lastAddedText</span>
+            <button @onclick="UndoLastAsync">取り消す</button>
+            <button @onclick="ClearUndo">×</button>
+        </div>
+    }
+
+    @* ===== セットごとの一覧 ===== *@
+    @foreach (string setName in MedicationSets.GetSetNames(Repo.Store.GetActiveMedicines(day)))
+    {
+        string set = setName;
+        List<Medicine> medicines = Repo.Store.GetMedicinesInSet(day, set);
+        List<Medicine> countable = medicines.Where(m => !m.IsCountUp).ToList();
+        List<Medicine> notDone = countable.Where(m => !Repo.Store.IsDoseDone(m, day, set)).ToList();
+
+        <section class="med-set">
+            <div class="set-header">
+                <strong>@set</strong>
+                @if (countable.Count > 0)
+                {
+                    <span class="set-progress">（@(countable.Count - notDone.Count)/@countable.Count 済み）</span>
+                    <button class="bulk-button" @onclick="() => OpenBulk(set, notDone)" disabled="@(notDone.Count == 0)">
+                        残りをまとめて記録
+                    </button>
+                }
+            </div>
+
+            @* ----- まとめて記録の確認 ----- *@
+            @if (bulkSet == set)
+            {
+                <div class="bulk-panel">
+                    <p>飲んだ薬だけチェックを残して［記録］を押してください。</p>
+                    @foreach (Medicine med in notDone)
+                    {
+                        Medicine m = med;
+                        <label class="bulk-item">
+                            <input type="checkbox" checked="@bulkSelected.Contains(m.Id)" @onchange="() => ToggleBulk(m.Id)" />
+                            @m.Name
+                        </label>
+                    }
+                    <div class="panel-buttons">
+                        <button @onclick="() => RecordBulkAsync(set, notDone)" disabled="@(bulkSelected.Count == 0)">
+                            記録（@bulkSelected.Count 件）
+                        </button>
+                        <button @onclick="CloseBulk">やめる</button>
+                    </div>
+                </div>
+            }
+
+            @* ----- 薬ごとの行 ----- *@
+            @foreach (Medicine med in medicines)
+            {
+                Medicine m = med;
+                string key = set + "|" + m.Id;
+
+                if (m.IsCountUp)
+                {
+                    @* 粒数の薬（例：シトルリン・アルギニン）と不定期の薬（例：VitaminC） *@
+                    int sum = Repo.Store.SumAmount(m.Id, day);
+
+                    <div class="med-row">
+                        <span class="med-name">@m.Name</span>
+                        <span class="amount @(sum > m.MaxAmountPerDay ? "over" : "")">
+                            @if (m.MaxAmountPerDay != null)
+                            {
+                                @($"{sum} / {m.MaxAmountPerDay} {m.AmountUnit}")
+                            }
+                            else
+                            {
+                                @($"{sum} {m.AmountUnit}（不定期）")
+                            }
+                        </span>
+                        @if (m.MaxAmountPerDay == null)
+                        {
+                            @* 不定期の薬：1回ずつ *@
+                            <button class="plus-button" @onclick="() => AddAmountAsync(m, DateTime.Now, 1)">＋1@(m.AmountUnit)</button>
+                        }
+                        <button class="more-button" @onclick="() => ToggleMenu(key, null)">⋯</button>
+                    </div>
+
+                    @* ★変更（段階3）：粒数の薬は、まとめて飲んだ粒数を 1～上限 のボタンから選ぶ *@
+                    @if (m.MaxAmountPerDay != null)
+                    {
+                        <div class="amount-buttons">
+                            @for (int n = 1; n <= m.MaxAmountPerDay.Value; n++)
+                            {
+                                int amount = n;   // ボタンごとに数を固定する（for の n をそのまま使うと、全部が最後の数になる）
+                                <button class="@(sum + amount > m.MaxAmountPerDay ? "over" : "")"
+                                        @onclick="() => AddAmountAsync(m, DateTime.Now, amount)">
+                                    @(amount)@(m.AmountUnit)
+                                </button>
+                            }
+                        </div>
+                    }
+
+                    @if (menuKey == key)
+                    {
+                        <div class="menu-panel">
+                            @foreach (DoseLog log in Repo.Store.GetTakenLogs(m.Id, day))
+                            {
+                                DoseLog l = log;
+                                <div class="menu-line">
+                                    <span>@l.TakenAt.ToString("HH:mm")　@(l.Amount)@(m.AmountUnit)</span>
+                                    <button @onclick="() => DeleteLogAsync(l.Id)">取り消す</button>
+                                </div>
+                            }
+                            <div class="menu-line">
+                                <input type="time" value="@editTimeText" @oninput="e => editTimeText = e.Value?.ToString() ?? editTimeText" />
+                                @if (m.MaxAmountPerDay != null)
+                                {
+                                    @* ★変更（段階3）：後から入力するときも粒数を選ぶ *@
+                                    <select value="@editAmount" @onchange="SetEditAmount">
+                                        @for (int n = 1; n <= m.MaxAmountPerDay.Value; n++)
+                                        {
+                                            <option value="@n">@(n)@(m.AmountUnit)</option>
+                                        }
+                                    </select>
+                                }
+                                <button @onclick="() => AddAmountAtEditTimeAsync(m)">この時刻で記録</button>
+                            </div>
+                        </div>
+                    }
+                }
+                else
+                {
+                    @* 回数で管理する薬 *@
+                    int doseNumber = MedicationStore.GetDoseNumber(m, set);
+                    DoseLog? log = Repo.Store.GetLogForDose(m.Id, day, doseNumber);
+                    bool done = log != null;
+
+                    <div class="med-row @(done ? "done" : "")">
+                        <label class="med-check">
+                            <input type="checkbox" checked="@done" @onchange="() => ToggleAsync(m, set)" />
+                            <span class="med-name">@m.Name</span>
+                            @if (m.DoseText != null)
+                            {
+                                <span class="dose-text">@m.DoseText</span>
+                            }
+                        </label>
+                        <span class="dots">@GetDots(m)</span>
+                        <span class="time">@(log != null ? log.TakenAt.ToString("HH:mm") : "―")</span>
+                        @if (Repo.Store.HasPendingRefill(m.Id, day))
+                        {
+                            <span class="refill-badge">⚠持っていない</span>
+                        }
+                        <button class="more-button" @onclick="() => ToggleMenu(key, log)">⋯</button>
+                    </div>
+
+                    @if (menuKey == key)
+                    {
+                        <div class="menu-panel">
+                            <div class="menu-line">
+                                <input type="time" value="@editTimeText" @oninput="e => editTimeText = e.Value?.ToString() ?? editTimeText" />
+                                @if (log != null)
+                                {
+                                    <button @onclick="() => ChangeTimeAsync(log.Id)">時刻を変更</button>
+                                }
+                                else
+                                {
+                                    <button @onclick="() => RecordAtEditTimeAsync(m)">この時刻で記録</button>
+                                }
+                            </div>
+                            <div class="menu-line">
+                                @if (log != null)
+                                {
+                                    <button @onclick="() => DeleteLogAsync(log.Id)">取り消す</button>
+                                }
+                                <button @onclick="() => MarkNotCarriedAsync(m)">持っていない（帰宅後に補充）</button>
+                            </div>
+                        </div>
+                    }
+                }
+            }
+        </section>
+    }
+
+    @* ===== 保存の状態 ===== *@
+    <div class="status">
+        @if (savingCount > 0)
+        {
+            <span>保存中…</span>
+        }
+        <button @onclick="SyncAsync" disabled="@(savingCount > 0)">最新の内容を取り込む</button>
+    </div>
+    <p class="message">@message</p>
+}
+
+@code {
+    // 日の区切り（この時刻より前に飲んだ分は前日の分。夜勤用）
+    private static readonly TimeSpan DayBoundary = TimeSpan.FromHours(4);
+
+    private static readonly string[] WeekdayNames = { "日", "月", "火", "水", "木", "金", "土" };
+
+    // 表示している対象日
+    private DateOnly day = GetToday();
+
+    // まとめて記録の確認を開いているセット（なければ null）と、チェックした薬
+    private string? bulkSet;
+    private HashSet<Guid> bulkSelected = new HashSet<Guid>();
+
+    // ⋯ のメニューを開いている行（"セット名|薬の番号"。なければ null）と、時刻の入力欄
+    private string? menuKey;
+    private string editTimeText = "";
+
+    // ★追加（段階3）：⋯ のメニューで選んだ粒数
+    private int editAmount = 1;
+
+    // 直前に追加した記録（取り消し用）
+    private List<Guid> lastAddedIds = new List<Guid>();
+    private string lastAddedText = "";
+
+    // 保存中の数（続けてタップすると 2 以上になる）
+    private int savingCount = 0;
+
+    private string? errorMessage;
+    private string message = "";
+
+    // -----------------------------------------------------
+    // ページが開かれたとき
+    // -----------------------------------------------------
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await Repo.LoadAsync();
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    // 今の対象日（夜中の 2時 なら前日）
+    private static DateOnly GetToday()
+    {
+        return MedicationStore.GetTargetDate(DateTime.Now, DayBoundary);
+    }
+
+    // "12月6日（日）"
+    private static string FormatDay(DateOnly d)
+    {
+        return d.ToString("M月d日", CultureInfo.InvariantCulture) + "（" + WeekdayNames[(int)d.DayOfWeek] + "）";
+    }
+
+    private string GetMedicineName(Guid medicineId)
+    {
+        Medicine? medicine = Repo.Store.FindMedicine(medicineId);
+        return medicine?.Name ?? "（不明な薬）";
+    }
+
+    // 1日の回数の丸（例：3回中2回 → ●●○）
+    private string GetDots(Medicine medicine)
+    {
+        int taken = Math.Min(Repo.Store.CountTaken(medicine.Id, day), medicine.TimesPerDay);
+        return new string('●', taken) + new string('○', medicine.TimesPerDay - taken);
+    }
+
+    // -----------------------------------------------------
+    // 日付の切り替え
+    // -----------------------------------------------------
+    private void ChangeDay(int offset)
+    {
+        day = day.AddDays(offset);
+        CloseAllPanels();
+    }
+
+    private void GoToday()
+    {
+        day = GetToday();
+        CloseAllPanels();
+    }
+
+    private void CloseAllPanels()
+    {
+        bulkSet = null;
+        menuKey = null;
+        ClearUndo();
+    }
+
+    // -----------------------------------------------------
+    // 1つずつチェック
+    // -----------------------------------------------------
+    private async Task ToggleAsync(Medicine medicine, string setName)
+    {
+        int doseNumber = MedicationStore.GetDoseNumber(medicine, setName);
+        DoseLog? log = Repo.Store.GetLogForDose(medicine.Id, day, doseNumber);
+
+        if (log != null)
+        {
+            // チェックを外した → その回の記録を取り消す
+            Repo.Store.DeleteLog(log.Id);
+            ClearUndo();
+        }
+        else
+        {
+            // チェックを付けた → 今の時刻で記録
+            DoseLog added = Repo.Store.AddLog(medicine.Id, day, DateTime.Now, DoseStatus.Taken);
+            RememberUndo(new List<Guid> { added.Id }, medicine.Name + " を記録しました");
+        }
+
+        await SaveAsync();
+    }
+
+    // -----------------------------------------------------
+    // まとめて記録
+    // -----------------------------------------------------
+    private void OpenBulk(string setName, List<Medicine> notDone)
+    {
+        bulkSet = setName;
+        menuKey = null;
+
+        // 最初は全部チェックした状態にする（飲まなかった薬だけ外す）
+        bulkSelected = notDone.Select(m => m.Id).ToHashSet();
+    }
+
+    private void ToggleBulk(Guid medicineId)
+    {
+        if (!bulkSelected.Remove(medicineId))
+        {
+            bulkSelected.Add(medicineId);
+        }
+    }
+
+    private void CloseBulk()
+    {
+        bulkSet = null;
+    }
+
+    private async Task RecordBulkAsync(string setName, List<Medicine> notDone)
+    {
+        DateTime now = DateTime.Now;
+        var addedIds = new List<Guid>();
+
+        foreach (Medicine medicine in notDone)
+        {
+            // チェックを外した薬と、確認中に別の操作で済みになった薬は飛ばす
+            if (!bulkSelected.Contains(medicine.Id) || Repo.Store.IsDoseDone(medicine, day, setName))
+            {
+                continue;
+            }
+
+            DoseLog added = Repo.Store.AddLog(medicine.Id, day, now, DoseStatus.Taken);
+            addedIds.Add(added.Id);
+        }
+
+        bulkSet = null;
+        RememberUndo(addedIds, setName + "：" + addedIds.Count + "件を記録しました");
+
+        await SaveAsync();
+    }
+
+    // -----------------------------------------------------
+    // 粒数の薬
+    // -----------------------------------------------------
+    // ★変更（段階3）：まとめて飲んだ粒数（amount）を1件の記録にする
+    private async Task AddAmountAsync(Medicine medicine, DateTime takenAt, int amount)
+    {
+        DoseLog added = Repo.Store.AddLog(medicine.Id, day, takenAt, DoseStatus.Taken, amount);
+        RememberUndo(new List<Guid> { added.Id },
+            medicine.Name + " " + amount + medicine.AmountUnit + " を記録しました");
+
+        await SaveAsync();
+    }
+
+    private async Task AddAmountAtEditTimeAsync(Medicine medicine)
+    {
+        TimeOnly? time = ParseTime(editTimeText);
+
+        if (time == null)
+        {
+            message = "時刻を入力してください。";
+            return;
+        }
+
+        // 粒数の薬はメニューで選んだ粒数、不定期の薬は 1回
+        int amount = medicine.MaxAmountPerDay != null ? editAmount : 1;
+        menuKey = null;
+
+        await AddAmountAsync(medicine, MedicationStore.ToTakenAt(day, time.Value, DayBoundary), amount);
+    }
+
+    // ★追加（段階3）：⋯ のメニューで粒数を選んだとき
+    private void SetEditAmount(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out int amount))
+        {
+            editAmount = amount;
+        }
+    }
+
+    // -----------------------------------------------------
+    // ⋯ のメニュー
+    // -----------------------------------------------------
+    private void ToggleMenu(string key, DoseLog? log)
+    {
+        if (menuKey == key)
+        {
+            menuKey = null;
+            return;
+        }
+
+        menuKey = key;
+        bulkSet = null;
+
+        // 時刻の入力欄：記録があればその時刻、なければ今の時刻
+        DateTime initial = log?.TakenAt ?? DateTime.Now;
+        editTimeText = initial.ToString("HH:mm", CultureInfo.InvariantCulture);
+        editAmount = 1;
+    }
+
+    private async Task ChangeTimeAsync(Guid logId)
+    {
+        TimeOnly? time = ParseTime(editTimeText);
+
+        if (time == null)
+        {
+            message = "時刻を入力してください。";
+            return;
+        }
+
+        Repo.Store.ChangeTime(logId, MedicationStore.ToTakenAt(day, time.Value, DayBoundary));
+        menuKey = null;
+
+        await SaveAsync();
+    }
+
+    // 後から入力するとき（飲んだ時刻を指定して記録）
+    private async Task RecordAtEditTimeAsync(Medicine medicine)
+    {
+        TimeOnly? time = ParseTime(editTimeText);
+
+        if (time == null)
+        {
+            message = "時刻を入力してください。";
+            return;
+        }
+
+        DateTime takenAt = MedicationStore.ToTakenAt(day, time.Value, DayBoundary);
+        DoseLog added = Repo.Store.AddLog(medicine.Id, day, takenAt, DoseStatus.Taken);
+        RememberUndo(new List<Guid> { added.Id }, medicine.Name + " を記録しました");
+        menuKey = null;
+
+        await SaveAsync();
+    }
+
+    private async Task DeleteLogAsync(Guid logId)
+    {
+        Repo.Store.DeleteLog(logId);
+        ClearUndo();
+
+        await SaveAsync();
+    }
+
+    private async Task MarkNotCarriedAsync(Medicine medicine)
+    {
+        Repo.Store.AddLog(medicine.Id, day, DateTime.Now, DoseStatus.NotCarried);
+        menuKey = null;
+        message = medicine.Name + "：持っていないと記録しました。補充すると上の警告が消えます。";
+
+        await SaveAsync();
+    }
+
+    private async Task MarkRefilledAsync(Guid logId)
+    {
+        Repo.Store.MarkRefilled(logId);
+
+        await SaveAsync();
+    }
+
+    // -----------------------------------------------------
+    // 取り消し
+    // -----------------------------------------------------
+    private void RememberUndo(List<Guid> ids, string text)
+    {
+        lastAddedIds = ids;
+        lastAddedText = text;
+    }
+
+    private void ClearUndo()
+    {
+        lastAddedIds = new List<Guid>();
+        lastAddedText = "";
+    }
+
+    private async Task UndoLastAsync()
+    {
+        foreach (Guid id in lastAddedIds)
+        {
+            Repo.Store.DeleteLog(id);
+        }
+
+        ClearUndo();
+
+        await SaveAsync();
+    }
+
+    // -----------------------------------------------------
+    // 保存（タップのたびに呼ぶ。OneDrive の最新の内容と合わせてから書き込む）
+    // 失敗しても、この端末の中には記録が残っているので、次の保存で一緒に書き込まれる
+    // -----------------------------------------------------
+    private async Task SaveAsync()
+    {
+        savingCount++;
+
+        try
+        {
+            await Repo.SaveAsync();
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            message = "保存できませんでした（次の操作のときに、もう一度保存します）：" + ex.Message;
+        }
+        finally
+        {
+            savingCount--;
+        }
+    }
+
+    // 最新の内容を取り込む（保存と同じ処理。合わせる途中で他の端末の記録が入る）
+    private async Task SyncAsync()
+    {
+        await SaveAsync();
+
+        if (!message.StartsWith("保存できません"))
+        {
+            message = "最新の内容を取り込みました。";
+        }
+    }
+
+    // 文字 → 時刻（"08:15" と "08:15:00" の両方を受け付ける。読めなければ null）
+    private static TimeOnly? ParseTime(string? text)
+    {
+        string[] formats = { "HH:mm", "HH:mm:ss" };
+
+        if (TimeOnly.TryParseExact(text, formats, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out TimeOnly result))
+        {
+            return result;
+        }
+
+        return null;
+    }
+}

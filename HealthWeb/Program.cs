@@ -25,4 +25,7 @@ builder.Services.AddMsalAuthentication(options =>
 // ★追加（段階4）：OneDrive の保存担当を、各ページで使えるように登録する
 builder.Services.AddScoped<OneDriveSleepRepository>();
 
+// ★追加（服薬・段階2）：服薬データの保存担当も登録する
+builder.Services.AddScoped<OneDriveMedicationRepository>();
+
 await builder.Build().RunAsync();
