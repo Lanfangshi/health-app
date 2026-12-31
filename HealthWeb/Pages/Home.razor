@@ -6,6 +6,7 @@
 @using 试睡.Core
 @attribute [Authorize]
 @inject OneDriveSleepRepository Repo
+@inject OneDriveExerciseRepository ExerciseRepo
 
 <PageTitle>睡眠時間</PageTitle>
 
@@ -52,7 +53,20 @@ else
     </div>
 
     @* ===== タイムライン ===== *@
-    <SleepTimeline Day="day" Records="GetRecords()" PreviousRecords="previousRecords" />
+    <SleepTimeline Day="day" Records="GetRecords()" PreviousRecords="previousRecords" Exercises="GetExercises()" />
+
+    @* ★追加（運動・段階1）：この日の運動（タイムラインの色の説明を兼ねる） *@
+    @foreach (ExerciseSession s in GetExercises())
+    {
+        <p class="exercise-line">
+            <span class="exercise-mark @(s.Kind == ExerciseKind.Strength ? "strength" : "swimming")"></span>
+            @GetExerciseText(s)
+        </p>
+    }
+    @if (exerciseMessage != null)
+    {
+        <p class="unsaved">@exerciseMessage</p>
+    }
 
     @* ===== 合計（重なりは1回だけ数える） ===== *@
     <p class="@GetTotalClass()">
@@ -93,6 +107,9 @@ else
     private string? errorMessage;
     private string message = "";
 
+    // ★追加（運動・段階1）：運動を読み込めなかったときの説明（睡眠はそのまま使える）
+    private string? exerciseMessage;
+
     // -----------------------------------------------------
     // ページが開かれたとき
     // -----------------------------------------------------
@@ -102,6 +119,8 @@ else
         {
             await Repo.LoadAsync();
             ShowDay();
+            StateHasChanged();            // ★追加：先に睡眠を表示する
+            await LoadExerciseAsync();    // ★追加：続けて運動を読み込む
         }
         catch (AccessTokenNotAvailableException ex)
         {
@@ -111,6 +130,44 @@ else
         {
             errorMessage = ex.Message;
         }
+    }
+
+    // -----------------------------------------------------
+    // ★追加（運動・段階1）：運動を読み込む
+    // ・失敗しても、睡眠の入力・保存は続けられるようにする
+    // -----------------------------------------------------
+    private async Task LoadExerciseAsync()
+    {
+        try
+        {
+            await ExerciseRepo.LoadAsync();
+            exerciseMessage = null;
+        }
+        catch (AccessTokenNotAvailableException)
+        {
+            throw;   // ログインし直しは、呼び出した側に任せる
+        }
+        catch (Exception ex)
+        {
+            exerciseMessage = "運動を読み込めませんでした：" + ex.Message;
+        }
+    }
+
+    // ★追加（運動・段階1）：この日（0時～24時）にかかる運動
+    private List<ExerciseSession> GetExercises()
+    {
+        return ExerciseRepo.IsLoaded
+            ? ExerciseRepo.Store.GetOverlapping(day)
+            : new List<ExerciseSession>();
+    }
+
+    // ★追加（運動・段階1）："筋トレ 10:00～11:30（1時間30分）"
+    private static string GetExerciseText(ExerciseSession s)
+    {
+        string name = s.Kind == ExerciseKind.Strength ? "筋トレ" : "水泳";
+        return name + " " + s.Start.ToString("HH:mm", CultureInfo.InvariantCulture)
+            + "～" + s.End?.ToString("HH:mm", CultureInfo.InvariantCulture)
+            + "（" + FormatHoursMinutes(s.Minutes / 60.0) + "）";
     }
 
     // -----------------------------------------------------
@@ -320,6 +377,7 @@ else
         {
             await Repo.LoadAsync();
             ShowDay();
+            await LoadExerciseAsync();   // ★追加
             message = "OneDrive から読み込み直しました。";
         }
         catch (AccessTokenNotAvailableException ex)

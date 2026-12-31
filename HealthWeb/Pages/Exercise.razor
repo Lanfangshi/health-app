@@ -1,0 +1,421 @@
+@page "/exercise"
+@using System.Globalization
+@using System.Linq
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.WebAssembly.Authentication
+@using 试睡.Core
+@attribute [Authorize]
+@inject OneDriveExerciseRepository Repo
+
+@* =========================================================
+   ★新規（運動・段階1）：運動の入力画面
+   ・「開始」「終了」を押すと、その時刻で記録（押すたびに自動で保存）
+   ・押し忘れたときは「後から入力」、間違えたときは「編集」で直す
+   ========================================================= *@
+
+<PageTitle>運動</PageTitle>
+
+@if (errorMessage != null)
+{
+    <p style="color:red">エラー：@errorMessage</p>
+}
+else if (!Repo.IsLoaded)
+{
+    <p>OneDrive から読み込み中…</p>
+}
+else
+{
+    ExerciseSession? running = Repo.Store.GetRunning();
+    List<ExerciseSession> sessions = Repo.Store.GetStartedOn(day);
+
+    @* ===== 開始・終了 ===== *@
+    @if (running != null)
+    {
+        <div class="running">
+            <span>@GetKindName(running.Kind)　@FormatStart(running) から記録中</span>
+            <button class="big-button stop" @onclick="() => StopAsync(running)" disabled="@(editing != null)">■ 終了</button>
+        </div>
+    }
+    else
+    {
+        <div class="start-buttons">
+            <button class="big-button strength" @onclick="() => StartAsync(ExerciseKind.Strength)" disabled="@(editing != null)">▶ 筋トレを開始</button>
+            <button class="big-button swimming" @onclick="() => StartAsync(ExerciseKind.Swimming)" disabled="@(editing != null)">▶ 水泳を開始</button>
+        </div>
+    }
+
+    @* ===== 日付の切り替え ===== *@
+    <div class="day-bar">
+        <button @onclick="() => ChangeDay(day.AddDays(-1))" disabled="@(editing != null)">◀</button>
+        <strong>@FormatDay(day)</strong>
+        <button @onclick="() => ChangeDay(day.AddDays(1))" disabled="@(editing != null)">▶</button>
+        @if (day != DateTime.Today)
+        {
+            <button @onclick="() => ChangeDay(DateTime.Today)" disabled="@(editing != null)">今日</button>
+        }
+    </div>
+
+    @* ===== この日の記録 ===== *@
+    @foreach (ExerciseSession s in sessions)
+    {
+        ExerciseSession session = s;
+
+        <div class="session-row">
+            <span class="kind @GetKindClass(session.Kind)">@GetKindName(session.Kind)</span>
+            <span class="times">@FormatTimes(session)</span>
+            <span class="minutes">@(session.IsRunning ? "記録中" : FormatMinutes(session.Minutes))</span>
+            <button @onclick="() => BeginEdit(session)" disabled="@(editing != null)">編集</button>
+            @if (!string.IsNullOrEmpty(session.Memo))
+            {
+                <span class="memo">@session.Memo</span>
+            }
+        </div>
+    }
+
+    @if (sessions.Count == 0)
+    {
+        <p class="message">この日の運動はまだありません。</p>
+    }
+    else
+    {
+        <p class="total">合計：@FormatMinutes(sessions.Sum(s => s.Minutes))</p>
+    }
+
+    @* ===== 後から入力・編集 ===== *@
+    @if (editing == null)
+    {
+        <button class="add-button" @onclick="BeginAdd">＋ 後から入力</button>
+    }
+    else
+    {
+        <div class="edit-panel">
+            <strong>@(isNew ? "後から入力" : "編集")（@FormatDay(editing.Start.Date)）</strong>
+
+            <div class="edit-line">
+                <button class="@(editKind == ExerciseKind.Strength ? "selected" : "")" @onclick="() => editKind = ExerciseKind.Strength">筋トレ</button>
+                <button class="@(editKind == ExerciseKind.Swimming ? "selected" : "")" @onclick="() => editKind = ExerciseKind.Swimming">水泳</button>
+            </div>
+
+            <div class="edit-line">
+                <label>開始 <input type="time" value="@editStart" @oninput="e => editStart = GetText(e)" /></label>
+                <label>終了 <input type="time" value="@editEnd" @oninput="e => editEnd = GetText(e)" /></label>
+            </div>
+
+            <div class="edit-line">
+                <label class="memo-label">メモ（任意） <input type="text" value="@editMemo" @oninput="e => editMemo = GetText(e)" /></label>
+            </div>
+
+            @if (editError != null)
+            {
+                <p class="error" role="alert">@editError</p>
+            }
+
+            <div class="edit-line">
+                <button class="selected" @onclick="CommitEditAsync">保存</button>
+                <button @onclick="CancelEdit">やめる</button>
+                @if (!isNew)
+                {
+                    <button class="delete" @onclick="DeleteAsync">@(confirmDelete ? "本当に削除する" : "削除")</button>
+                }
+            </div>
+        </div>
+    }
+
+    @* ===== 保存の状態 ===== *@
+    <div class="status">
+        <span class="message">@message</span>
+        @if (hasUnsaved)
+        {
+            <button @onclick="SaveAsync" disabled="@(savingCount > 0)">もう一度保存</button>
+        }
+        <button @onclick="ReloadAsync" disabled="@(savingCount > 0)">最新の内容を取り込む</button>
+    </div>
+}
+
+@code {
+    // これより長い運動は、終了の押し忘れとみなして確認する
+    private const int LongMinutes = 6 * 60;
+
+    private static readonly string[] WeekdayNames = { "日", "月", "火", "水", "木", "金", "土" };
+
+    // 表示している日
+    private DateTime day = DateTime.Today;
+
+    // 入力・編集中の記録（なければ null）と、その入力欄の内容
+    private ExerciseSession? editing;
+    private bool isNew;
+    private bool confirmDelete;
+    private ExerciseKind editKind;
+    private string editStart = "";
+    private string editEnd = "";
+    private string editMemo = "";
+    private string? editError;
+
+    // 保存の状態
+    private int savingCount = 0;
+    private bool hasUnsaved = false;
+    private string? errorMessage;
+    private string message = "";
+
+    // -----------------------------------------------------
+    // ページが開かれたとき
+    // -----------------------------------------------------
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await Repo.LoadAsync();
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    // -----------------------------------------------------
+    // 開始・終了ボタン
+    // -----------------------------------------------------
+    private async Task StartAsync(ExerciseKind kind)
+    {
+        day = DateTime.Today;
+        Repo.Store.Save(new ExerciseSession { Kind = kind, Start = GetNow() });
+        await SaveAsync();
+    }
+
+    private async Task StopAsync(ExerciseSession session)
+    {
+        DateTime now = GetNow();
+
+        // 終了の押し忘れらしいときは、記録せずに終了時刻を入力してもらう
+        if ((now - session.Start).TotalMinutes > LongMinutes)
+        {
+            day = session.Start.Date;
+            BeginEdit(session);
+            editError = "開始から6時間以上たっています。終了した時刻を入力してください。";
+            return;
+        }
+
+        session.End = now;
+        Repo.Store.Save(session);
+        await SaveAsync();
+    }
+
+    // いまの日時（秒は切り捨て）
+    private static DateTime GetNow()
+    {
+        DateTime now = DateTime.Now;
+        return now.Date.AddHours(now.Hour).AddMinutes(now.Minute);
+    }
+
+    // -----------------------------------------------------
+    // 後から入力・編集・削除
+    // -----------------------------------------------------
+    private void BeginAdd()
+    {
+        BeginEdit(new ExerciseSession { Kind = ExerciseKind.Strength, Start = day });
+        isNew = true;
+        editStart = "";
+    }
+
+    private void BeginEdit(ExerciseSession session)
+    {
+        editing = session;
+        isNew = false;
+        confirmDelete = false;
+        editKind = session.Kind;
+        editStart = FormatTime(session.Start);
+        editEnd = session.End == null ? "" : FormatTime(session.End.Value);
+        editMemo = session.Memo ?? "";
+        editError = null;
+        message = "";
+    }
+
+    private void CancelEdit()
+    {
+        editing = null;
+    }
+
+    private async Task CommitEditAsync()
+    {
+        if (editing == null)
+        {
+            return;
+        }
+
+        if (!TryParseTime(editStart, out TimeSpan start))
+        {
+            editError = "開始時刻を入力してください。";
+            return;
+        }
+
+        DateTime? end = null;
+
+        if (TryParseTime(editEnd, out TimeSpan endTime))
+        {
+            if (endTime == start)
+            {
+                editError = "開始と終了が同じ時刻です。";
+                return;
+            }
+
+            // 終了が開始より前の時刻なら、翌日の終了とみなす（睡眠と同じ計算）
+            end = SleepRecord.FromTimes(editing.Start.Date, start, endTime).End;
+        }
+        else if (isNew || !editing.IsRunning)
+        {
+            // 運動中の記録だけは、終了が空のままでもよい
+            editError = "終了時刻を入力してください。";
+            return;
+        }
+
+        editing.Kind = editKind;
+        editing.Start = editing.Start.Date + start;
+        editing.End = end;
+        editing.Memo = string.IsNullOrWhiteSpace(editMemo) ? null : editMemo.Trim();
+        Repo.Store.Save(editing);
+        editing = null;
+        await SaveAsync();
+    }
+
+    // 1回目は確認、2回目で削除
+    private async Task DeleteAsync()
+    {
+        if (editing == null)
+        {
+            return;
+        }
+
+        if (!confirmDelete)
+        {
+            confirmDelete = true;
+            return;
+        }
+
+        Repo.Store.Delete(editing);
+        editing = null;
+        await SaveAsync();
+    }
+
+    private void ChangeDay(DateTime newDay)
+    {
+        day = newDay;
+    }
+
+    // -----------------------------------------------------
+    // 保存・読み込み直し
+    // -----------------------------------------------------
+    private async Task SaveAsync()
+    {
+        savingCount++;
+        hasUnsaved = false;
+        message = "保存中…";
+
+        try
+        {
+            await Repo.SaveAsync();
+
+            if (!hasUnsaved)
+            {
+                message = "保存しました。";
+            }
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            hasUnsaved = true;
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            hasUnsaved = true;
+            message = "まだ保存できていません。画面を閉じずに、もう一度保存してください：" + ex.Message;
+        }
+        finally
+        {
+            savingCount--;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        try
+        {
+            await Repo.LoadAsync();
+            message = hasUnsaved ? "取り込みました。保存していない記録があります。" : "最新の内容を取り込みました。";
+        }
+        catch (AccessTokenNotAvailableException ex)
+        {
+            ex.Redirect();
+        }
+        catch (Exception ex)
+        {
+            message = "読み込めませんでした：" + ex.Message;
+        }
+    }
+
+    // -----------------------------------------------------
+    // 表示用の文字
+    // -----------------------------------------------------
+    private static string GetKindName(ExerciseKind kind)
+    {
+        return kind == ExerciseKind.Strength ? "筋トレ" : "水泳";
+    }
+
+    private static string GetKindClass(ExerciseKind kind)
+    {
+        return kind == ExerciseKind.Strength ? "strength" : "swimming";
+    }
+
+    private static string FormatDay(DateTime d)
+    {
+        return d.ToString("M月d日", CultureInfo.InvariantCulture) + "（" + WeekdayNames[(int)d.DayOfWeek] + "）";
+    }
+
+    private static string FormatTime(DateTime t)
+    {
+        return t.ToString("HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    // 前の日から続いているときは、日付も出す
+    private static string FormatStart(ExerciseSession session)
+    {
+        string date = session.Start.Date == DateTime.Today ? "" : FormatDay(session.Start) + " ";
+        return date + FormatTime(session.Start);
+    }
+
+    private static string FormatTimes(ExerciseSession session)
+    {
+        if (session.End == null)
+        {
+            return FormatTime(session.Start) + "～";
+        }
+
+        string next = session.End.Value.Date > session.Start.Date ? "翌" : "";
+        return FormatTime(session.Start) + "～" + next + FormatTime(session.End.Value);
+    }
+
+    private static string FormatMinutes(int minutes)
+    {
+        return minutes < 60 ? minutes + "分" : (minutes / 60) + "時間" + (minutes % 60).ToString("00") + "分";
+    }
+
+    private static string GetText(ChangeEventArgs e)
+    {
+        return e.Value?.ToString() ?? "";
+    }
+
+    // 文字 → 時刻（"04:37" と "04:37:00" の両方を受け付ける。睡眠と同じ）
+    private static bool TryParseTime(string text, out TimeSpan result)
+    {
+        string[] formats = { "HH:mm", "HH:mm:ss" };
+
+        bool ok = TimeOnly.TryParseExact(text, formats, CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out TimeOnly time);
+
+        result = time.ToTimeSpan();
+        return ok;
+    }
+}

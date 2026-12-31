@@ -28,4 +28,7 @@ builder.Services.AddScoped<OneDriveSleepRepository>();
 // ★追加（服薬・段階2）：服薬データの保存担当も登録する
 builder.Services.AddScoped<OneDriveMedicationRepository>();
 
+// ★追加（運動・段階1）：運動データの保存担当も登録する
+builder.Services.AddScoped<OneDriveExerciseRepository>();
+
 await builder.Build().RunAsync();

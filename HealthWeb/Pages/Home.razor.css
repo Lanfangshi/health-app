@@ -61,6 +61,27 @@
     color: red;
 }
 
+/* ★追加（運動・段階1）：この日の運動 */
+.exercise-line {
+    margin: 4px 0;
+}
+
+.exercise-mark {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    vertical-align: -2px;
+}
+
+    .exercise-mark.strength {
+        background: #f59e0b;
+    }
+
+    .exercise-mark.swimming {
+        background: #0e7490;
+    }
+
 /* 保存していない変更のお知らせ */
 .unsaved {
     color: darkorange;

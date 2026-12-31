@@ -1,0 +1,175 @@
+/* ★新規（運動・段階1）：運動の入力画面（濡れた手でも押しやすい大きさ） */
+
+.start-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 20px;
+}
+
+.big-button {
+    flex: 1;
+    min-width: 9em;
+    min-height: 64px;
+    font-size: 1.15rem;
+    font-weight: bold;
+    border: none;
+    border-radius: 8px;
+}
+
+    .big-button.strength {
+        background: #f59e0b;
+        color: #3b2300;
+    }
+
+    .big-button.swimming {
+        background: #0e7490;
+        color: white;
+    }
+
+    .big-button.stop {
+        background: #333;
+        color: white;
+        width: 100%;
+    }
+
+/* 運動中 */
+.running {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    margin-bottom: 20px;
+    background: #fff3cd;
+    border-radius: 8px;
+    font-weight: bold;
+}
+
+.day-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-size: 1.2rem;
+}
+
+    .day-bar button {
+        font-size: 1.1rem;
+        padding: 4px 16px;
+    }
+
+/* 記録の行 */
+.session-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-height: 52px;
+    padding: 6px 0;
+    border-bottom: 1px solid #eee;
+}
+
+    .session-row button {
+        padding: 6px 8px;
+    }
+
+.kind {
+    width: 3.6em;
+    text-align: center;
+    border-radius: 4px;
+    font-weight: bold;
+}
+
+    .kind.strength {
+        background: #f59e0b;
+        color: #3b2300;
+    }
+
+    .kind.swimming {
+        background: #0e7490;
+        color: white;
+    }
+
+.times {
+    flex: 1;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.memo {
+    flex-basis: 100%;
+    color: #555;
+}
+
+.total {
+    font-weight: bold;
+    margin: 10px 0;
+}
+
+.add-button {
+    min-height: 44px;
+    padding: 6px 16px;
+}
+
+/* 後から入力・編集 */
+.edit-panel {
+    padding: 12px;
+    margin-top: 8px;
+    background: #f7f7f7;
+    border-radius: 8px;
+}
+
+.edit-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+    .edit-line button {
+        min-height: 44px;
+        padding: 6px 16px;
+        border: 1px solid #888;
+        border-radius: 6px;
+        background: white;
+    }
+
+        .edit-line button.selected {
+            background: #333;
+            color: white;
+        }
+
+        .edit-line button.delete {
+            margin-left: auto;
+            color: #b00020;
+            border-color: #b00020;
+        }
+
+    .edit-line input {
+        font-size: 1rem;
+        padding: 6px;
+    }
+
+.memo-label,
+.memo-label input {
+    width: 100%;
+}
+
+.error {
+    color: #b00020;
+    margin: 10px 0 0;
+}
+
+/* 保存の状態 */
+.status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-top: 20px;
+}
+
+.message {
+    color: #555;
+}

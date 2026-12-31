@@ -39,6 +39,15 @@
         }
     }
 
+    @* ★追加（運動・段階1）：運動（睡眠と同じ行に描く。筋トレ：橙、水泳：青緑） *@
+    @foreach (ExerciseSession s in Exercises)
+    {
+        @foreach (var seg in s.GetSegmentsOn(Day))
+        {
+            <rect x="@X(seg.From)" y="30" width="@(X(seg.To) - X(seg.From))" height="25" fill="@(s.Kind == ExerciseKind.Strength ? "#f59e0b" : "#0e7490")" />
+        }
+    }
+
     @* 24時間の横線 *@
     <line x1="@X(0)" y1="30" x2="@X(24)" y2="30" stroke="black" />
 </svg>
@@ -52,6 +61,9 @@
 
     // 前の日に寝始めた睡眠（親のページから受け取る）
     [Parameter] public List<SleepRecord> PreviousRecords { get; set; } = new List<SleepRecord>();
+
+    // ★追加（運動・段階1）：この日にかかる運動（渡さなければ、睡眠だけを描く）
+    [Parameter] public List<ExerciseSession> Exercises { get; set; } = new List<ExerciseSession>();
 
     // 帯の左端と、24時間分の長さ（SVG の座標で）
     private const double Left = 20;
